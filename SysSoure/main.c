@@ -1295,7 +1295,7 @@ interrupt void cpu_timer0_isr(void)
                    CANATX(0x611,8,CANARegs.SysPackPT,CANARegs.SysPackCT,CANARegs.SysPackSOC,CANARegs.SysPackSOH);
                }
        break;
-       case 12:
+       case 17:
                 //TODO: [완료] 시스템 상태, 경고, 장애, 차단 플래그 CAN 전송 루틴
                 CANARegs.SysState                          = ComBine(CANARegs.ProtectState,CANARegs.DiviceState);
                 SysRegs.SysStateReg.bit.SysSeqState        = SysRegs.SysMachine;
@@ -1321,7 +1321,7 @@ interrupt void cpu_timer0_isr(void)
                     CANATX(0x612,8,CANARegs.SysState,CANARegs.SysStatus.all,SysRegs.SysStateReg.Word.DataL,SysRegs.SysStateReg.Word.DataH);
                 }
        break;
-       case 14:
+       case 24:
                 //TODO: [완료] 시스템 경고, 장애, 차단 플래그 CAN 전송 루틴
                if(SysRegs.CanComEable==1)
                {
@@ -1329,7 +1329,7 @@ interrupt void cpu_timer0_isr(void)
                    CANATX(0x613,8,SysRegs.SysAlarmReg.Word.DataL,SysRegs.SysFaultReg.Word.DataL,SysRegs.SysProtectReg.Word.DataL,SysRegs.SysProtectReg.Word.DataH);
                }
        break;
-       case 17:
+       case 31:
                // TODO: [완료] 충전 및 방전 전력 최대값과 연속값 CAN 통신 전송
 
                SysRegs.SysCHARGPWRPeakF        = 12.0;
@@ -1345,7 +1345,7 @@ interrupt void cpu_timer0_isr(void)
                    CANATX(0x614,8,CANARegs.SysCHARGPWRContinty,CANARegs.SysDISCHAPWRContinty,CANARegs.SysCHARGPWRPeak,CANARegs.SysDISCHAPWRPeak);
                }
        break;
-       case 20:
+       case 38:
                //TODO: [완료] 셀 전압 최대값, 최소값, 평균값, 편차값 CAN 통신 전송
                CANARegs.CellVoltageMax          = (Uint16)(SysRegs.SysCellMaxVoltageF*1000);
                CANARegs.CellVoltageMin          = (Uint16)(SysRegs.SysCellMinVoltageF*1000);
@@ -1356,7 +1356,7 @@ interrupt void cpu_timer0_isr(void)
                    CANATX(0x615,8,CANARegs.CellVoltageMax,CANARegs.CellVoltageMin,CANARegs.CellVoltageAgv,CANARegs.CellVoltageDiv);
                }
        break;
-       case 23:
+       case 69:
                //TODO: [완료] 셀 온도 최대값, 최소값, 평균값, 편차값 CAN 통신 전송
                CANARegs.CellTemperaturelMAX    = (int16)(SysRegs.SysCellMaxTemperatureF*10);
                CANARegs.CellTemperaturelMIN    = (int16)(SysRegs.SysCellMinTemperatureF*10);
@@ -1367,7 +1367,7 @@ interrupt void cpu_timer0_isr(void)
                    CANATX(0x616,8,CANARegs.CellTemperaturelMAX,CANARegs.CellTemperaturelMIN,CANARegs.CellTemperatureAVG,CANARegs.CellTemperatureDiv);
                }
        break;
-       case 26:
+       case 76:
                //TODO: [완료] 셀 전압 최대값, 최소값, 평균값, 편차값 위치 값 CAN 통신 전송
                CANARegs.CellVoltageMaxNum      = SysRegs.SysVoltageMaxNum;
                CANARegs.CellVoltageMinNum      = SysRegs.SysVoltageMinNum;
@@ -1378,7 +1378,7 @@ interrupt void cpu_timer0_isr(void)
                    CANATX(0x617,8,CANARegs.CellVoltageMaxNum,CANARegs.CellVoltageMinNum,CANARegs.CellTemperatureMaxNum,CANARegs.CellTemperatureMinNUM);
                }
        break;
-       case 30:
+       case 83:
                 // TODO: [완료] 주요 연산 검증 위한 Ah연산값  SysTimeTick,NVRZoneARDRegs.LastSOC CAN 통신 전송 루틴
                 CANARegs.SysPackAh = (int16)(EV240AhSocRegs.SysPackAhF*10.0);
                 CANARegs.SysTimeTickDataL   =  (Uint16)(NVRZoneARDRegs.SysTimeTick & 0xFFFFu);
@@ -1388,7 +1388,7 @@ interrupt void cpu_timer0_isr(void)
                     CANATX(0x618,8,CANARegs.SysPackAh,CANARegs.SysTimeTickDataL, CANARegs.SysTimeTickDataH, NVRZoneARDRegs.LastSOC);
                 }
        break;
-       case 35:
+       case 90:
                CANARegs.MDVoltage[CANARegs.MDNumber]              = (Uint16)(SysRegs.MDVoltageF[CANARegs.MDNumber]*10);
                CANARegs.MDCellVoltAgv[CANARegs.MDNumber]          = (Uint16)(SysRegs.MDCellVoltAgvF[CANARegs.MDNumber]*1000);
                CANARegs.MDCellTempsAgv[CANARegs.MDNumber]         = (Uint16)(SysRegs.MDCellTempsAgvF[CANARegs.MDNumber]*10);
@@ -1403,7 +1403,7 @@ interrupt void cpu_timer0_isr(void)
                    CANARegs.MDNumber=0;
                }
        break;
-       case 40:
+       case 97:
                //TODO: [완료] CellNumCount 따른 셀 전압과 온도, 내부저항 값
                if(SysRegs.CanComEable==1)
                {
@@ -1542,7 +1542,8 @@ interrupt void cpu_timer0_isr(void)
                }
 
        break;
-       case 10:
+       //case 10:
+       case 3:
                //TODO : [완료] 충전 설정값 충전기 CAN 전송
                //TODO : [완료] 동적CV 게이트(CHA=1&VCU=0) 동작 / SOC<85% 52.0V CC / 85~90% 52.0->50.4V 선형강하 / SOC>=90% 50.4V CV
                /* Run charge target only when charger connected (CHA=1) and VCU not (VCU=0).
@@ -1583,7 +1584,9 @@ interrupt void cpu_timer0_isr(void)
                }
 
        break;
-       case 30:
+       //case 30:
+       //case 33:
+       case 63:
               // CANARegs.ChargerStateRegs.bit.BSACHAEnable=CANARegs.ChargerResgsStauts.bit.Char_DOSTatue;
                CANARegs.ChargerStateRegs.bit.BatNRly=1;
                CANARegs.ChargerStateRegs.bit.BatPRly=1;
@@ -1636,7 +1639,8 @@ interrupt void cpu_timer0_isr(void)
                    CANARegs.CharRxCount=25;
                }
        break;
-       case 10:
+       //case 10:
+       case 47:
                // BPA_Type = byte0(Product_Type), BPA_SW_Ver = byte1(Product_Version), per CAN spec 0x610
                CANARegs.ProductInfro = ComBine(Product_Version,Product_Type);
                CANARegs.SysConFig    = ComBine(Product_SysCellVauleP,Product_SysCellVauleS);

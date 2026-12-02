@@ -337,7 +337,7 @@ void CANRegVarINIT(CANAReg *P)
     P->VcuRxFlg=0;
     P->CharRxFlg=0;
     P->VCURxCout=0;
-    P->CharRxCount=0;
+    P->CharRxCount=25;   /* 부팅 시 충전기 0x702 미수신 상태(>15)로 시작 : 0이면 충전기 연결로 오판 */
     P->CANCom_0x61DDate0=0;
     P->CANCom_0x61DDate1=0;
     P->CANCom_0x61DDate2=0;

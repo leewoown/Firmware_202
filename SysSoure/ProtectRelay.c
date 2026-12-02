@@ -13,6 +13,7 @@
 extern void ProtectRlyVarINIT(PrtectRelayReg *P);
 extern void ProtectRlyEMSHandle(PrtectRelayReg *P);
 extern void RlySeqHandle(PrtectRelayReg *P);
+extern CANAReg CANARegs;   /* 충전기 CAN(0x702) 수신 카운터 CharRxCount 참조용 */
 
 void ProtectRlyVarINIT(PrtectRelayReg *P)
 {
@@ -79,7 +80,14 @@ void RlySeqHandle(PrtectRelayReg *P)
                     delay_ms(100);
                     delay_ms(100); // 기존 200ms
 
-                    delay_ms(4000);
+                    delay_ms(4000);   /* 기본 프리차지 4000ms (방전) */
+
+//                    /* 충전기 연결 판별 : CharRxCount<=15 (0x702 최근 15초 내 수신, 부팅 초기값 25=미수신)
+//                     * 4000ms 동안 0x702가 수신되었으면 충전기 연결 → 4000ms 추가 (총 8000ms) */
+                   if(*(volatile Uint16 *)&CANARegs.CharRxCount <= 15)
+                   {
+                       delay_ms(4000);
+                   }
 
                     P->State.bit.PRlyDO=1;
                     delay_ms(100);
@@ -87,6 +95,12 @@ void RlySeqHandle(PrtectRelayReg *P)
                 }
                 if((P->State.bit.NRlyDO==1)&&(P->State.bit.PreRlyDO==1)&&(P->State.bit.PRlyDO==1))
                 {
+                    ///* 충전기 연결 판별 : CharRxCount<=15 (0x702 최근 15초 내 수신, 부팅 초기값 25=미수신)
+                    //  * 4000ms 동안 0x702가 수신되었으면 충전기 연결 → 4000ms 추가 (총 8000ms) */
+                    //  if(*(volatile Uint16 *)&CANARegs.CharRxCount <= 15)
+                    //  {
+                    //      delay_ms(8000);
+                    //  }
 
                     P->State.bit.PreRlyDO=0;
                     delay_ms(100);

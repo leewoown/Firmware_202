@@ -292,12 +292,13 @@ Parameter
 #define     SysRegTimer100msec   99
 #define     SysRegTimer300msec   299
 #define     SysRegTimer500msec   499
-#define     SysRegTimer1000msec  1000
+//#define     SysRegTimer1000msec  1000
+#define     SysRegTimer1000msec  999
 #define     CellVoltSampleTime   100
 #define     CellTempSampleTime   250
 
 #define     Product_Type                       1   // 24.09.21
-#define     Product_Version                    3     // 24.09.21 (SW Ver 1.003, CAN BPA_SW_Ver = Product_Type*1000+Product_Version, factor 0.001)
+#define     Product_Version                    4     // 24.09.21 (SW Ver 1.003, CAN BPA_SW_Ver = Product_Type*1000+Product_Version, factor 0.001)
 #define     Product_SysCellVauleS              15
 #define     Product_SysCellVauleP              2
 #define     Product_Voltage                    480 // 3.2*15
