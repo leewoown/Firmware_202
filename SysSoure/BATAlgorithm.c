@@ -1,5 +1,6 @@
 #include "DSP28x_Project.h"
 #include "BATAlgorithm.h"
+#include "NVRAM.h"
 #include "stdio.h"
 #include "math.h"
 #include "string.h"
@@ -1053,5 +1054,109 @@ void CalEVE240AhSocHandle(SocReg *P)
     }
 }
 
+
+
+extern NVRZoneAReg NVRZoneAWRRegs;   /* main.c */
+extern NVRAllReg   NVRAllRegs;        /* main.c : SysTimeTick = 약 100ms 틱 (CV 말기 유지시간 측정용) */
+
+/*--------------------------------------------------------------
+ * SocAdjustHandle : SOC 보정 통합 함수
+ * 반환 1 = 전원 유지 필요, 0 = 해제 가능
+ * 종료 OFF 후 10분간 전원 유지, 대기 중 보정 없음
+ * 충전기 연결 + 셀 최소전압 < 3.16V 동안 SOC 0% 고정 (기준점·Ah 초기화).
+ * 충전기 연결 + 팩 전압 >= 50.4V + 전류 <= 9A(히스테리시스 10A)가 60초 유지되면 SOC 100% 재설정.
+ * 10분 완료 시 휴지 완료 플래그(NVRZoneAWRRegs.rsvd0 = 1) 설정,
+ *       NVR 주기 저장에 반영될 때까지 SOC_NVR_FLUSH_SEC 추가 유지.
+ *       KILLSW ON / 충전기 연결(WakeUpOut = 1) 시 플래그 해제(0).
+ *       SOC 값은 NVR 주기 저장이 매번 저장하므로 별도 처리 없음.
+ *--------------------------------------------------------------*/
+Uint16 SocAdjustHandle(SystemReg *p, SocReg *soc)
+{
+    if(p->SysStateReg.bit.WakeUpOut == 0u)
+    {
+        if(p->PwrHoldCount < SOC_REST_WAIT_SEC)
+        {
+            return 1u;   /* 휴지 대기 중 */
+        }
+        NVRZoneAWRRegs.rsvd0 = 1u;   /* 휴지 완료 플래그 */
+        if(p->PwrHoldCount < (SOC_REST_WAIT_SEC + SOC_NVR_FLUSH_SEC))
+        {
+            return 1u;   /* NVR 저장 완료 대기 */
+        }
+        return 0u;
+    }
+    NVRZoneAWRRegs.rsvd0 = 0u;       /* 가동 중 플래그 해제 */
+
+    /* 충전 하단 3.16V 미만 SOC 0% 고정
+     *   조건 : 충전기 연결(PWRRlyHoldHandle 충전 판정과 동일) && 셀 최소전압 < V_DispSoc0F(3.16V)
+     *   동작 : SOC 기준점 0, Ah 적산·버퍼 초기화 (ISR 동시 접근 방지 위해 DINT/EINT)
+     *   해제 : 3.16V 이상이 되면 아무것도 안 함 -> 기존 전류적산이 0%부터 이어짐 */
+    if((p->SysStateReg.bit.INITOK          == 1u)   /* 셀 전압 수집 전(0V) 오동작 방지 */
+    && (p->SysStateReg.bit.ChargerWakeUpIn == 1u)
+    && (p->SysStateReg.bit.CHAComStatus    == 1u)
+    && (p->SysCellMinVoltageF < V_DispSoc0F))
+    {
+        DINT;
+        soc->SysSocInitF    = 0.0F;
+        soc->SysPackAhNewF  = 0.0F;
+        soc->SysPackAhF     = 0.0F;
+        soc->SysPackAhOldF  = 0.0F;
+        soc->SysPackSOCBufF1 = 0.0F;
+        soc->SysPackSOCBufF2 = 0.0F;
+        soc->SysPackSOCF    = 0.0F;
+        EINT;
+    }
+    /* CV 말기 SOC 100% 재설정
+     *   조건 : 충전기 연결 && 팩 전압 >= SOC_FULL_PACK_V && 전류 <= SOC_FULL_CUR_ON_A 가 SOC_FULL_HOLD_TICK 유지
+     *   히스테리시스 : 전류 > SOC_FULL_CUR_OFF_A 이거나 전압 조건 이탈 시 카운트 초기화
+     *   동작 : SOC 기준점 100, Ah 적산·버퍼 초기화 (DINT/EINT), 조건 이탈 전까지 1회만 실행
+     *   충전 종료는 충전기가 자체 판단(BSACHAEnable 1 고정)하므로 충전 종료 시점에는 영향 없음 */
+    {
+        static Uint32 fullStartTickU32 = 0u;
+        static Uint16 fullCountOnU16   = 0u;   /* 1 = 유지시간 카운트 중 */
+        static Uint16 fullDoneU16      = 0u;   /* 1 = 이번 충전에서 100% 재설정 완료 */
+
+        if((p->SysStateReg.bit.INITOK          == 1u)
+        && (p->SysStateReg.bit.ChargerWakeUpIn == 1u)
+        && (p->SysStateReg.bit.CHAComStatus    == 1u)
+        && (p->SysPackParallelVoltageF >= SOC_FULL_PACK_V))
+        {
+            if(p->SysPackCurrentAsbF <= SOC_FULL_CUR_ON_A)
+            {
+                if(fullCountOnU16 == 0u)
+                {
+                    fullCountOnU16   = 1u;
+                    fullStartTickU32 = NVRAllRegs.SysTimeTick;
+                }
+            }
+            else if(p->SysPackCurrentAsbF > SOC_FULL_CUR_OFF_A)
+            {
+                fullCountOnU16 = 0u;
+                fullDoneU16    = 0u;
+            }
+
+            if((fullCountOnU16 == 1u) && (fullDoneU16 == 0u)
+            && ((NVRAllRegs.SysTimeTick - fullStartTickU32) >= (Uint32)SOC_FULL_HOLD_TICK))
+            {
+                DINT;
+                soc->SysSocInitF     = 100.0F;
+                soc->SysPackAhNewF   = 0.0F;
+                soc->SysPackAhF      = 0.0F;
+                soc->SysPackAhOldF   = 0.0F;
+                soc->SysPackSOCBufF1 = 0.0F;
+                soc->SysPackSOCBufF2 = 0.0F;
+                soc->SysPackSOCF     = 100.0F;
+                EINT;
+                fullDoneU16 = 1u;
+            }
+        }
+        else
+        {
+            fullCountOnU16 = 0u;
+            fullDoneU16    = 0u;
+        }
+    }
+    return 0u;
+}
 
 #endif

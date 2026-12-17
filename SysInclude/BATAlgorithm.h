@@ -394,6 +394,16 @@ typedef struct
       float32  CellAgvVoltageF;
       union SoCState_REG SoCStateRegs;
 } SocReg;
+
+/* SOC 보정 통합 함수 */
+#define SOC_REST_WAIT_SEC   600u   /* 종료 후 휴지 대기 10분 */
+#define SOC_NVR_FLUSH_SEC   2u     /* 플래그 NVR 저장 완료 대기(주기 저장 1회 이상) */
+#define SOC_FULL_PACK_V      50.4F /* SOC 100% 재설정 팩 전압 문턱 (V) */
+#define SOC_FULL_CUR_ON_A    9.0F  /* 이 전류 이하가 되면 유지시간 카운트 시작 (A) */
+#define SOC_FULL_CUR_OFF_A   10.0F /* 이 전류 초과 시 카운트 초기화 (A, 히스테리시스) */
+#define SOC_FULL_HOLD_TICK   600u  /* 유지시간 60초 (NVR 주기 저장 틱 ~100ms x 600) */
+Uint16 SocAdjustHandle(SystemReg *p, SocReg *soc);   /* 반환 1 = 전원 유지 */
+
 #endif
 
 

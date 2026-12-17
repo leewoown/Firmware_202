@@ -15,6 +15,13 @@
 #include <math.h>
 #include <string.h>
 
+/* [시험용] CCS 디버그에서 셀 평균/최소전압, 팩 전압, 전류, SOC, 휴지완료 플래그를 직접 입력
+ *   1 : 시험 입력 사용 (SocTestInject 활성)   0 : 정상 동작  ※ 릴리즈 전 반드시 0 */
+#define SOC_TEST_MODE   0
+#if SOC_TEST_MODE
+#warning "SOC_TEST_MODE=1 : 시험용 입력이 활성화되어 있음 (릴리즈 전 0으로 변경)"
+#endif
+
 /* SOC init : NVR LastSOC trusted range (else reseed from OCV table) */
 #define NVR_SOC_VALID_LO    22.0F      /* % : below -> OCV (sharp low end)  */
 #define NVR_SOC_VALID_HI    92.0F      /* % : at or above -> OCV (sharp high end) */
@@ -25,7 +32,6 @@
 void InitGpio(void);
 
 void MemCopy(Uint16 *SourceAddr, Uint16* SourceEndAddr, Uint16* DestAddr);
-void PWRHoldHandle(SystemReg *P);
 /*
  *
  */
@@ -159,9 +165,45 @@ float32         NUMsocTestVCT =0.0;
 float32         LFPsocTestVoltAGV =3.050;
 float32         LFPsocTestVCT =0.0;
 
-float32         TesVoltAGV =3.050;
-float32         TescutCt =0.0;
-float32         TescutCtabs =0.0;
+Uint16 SocHoldReqU16 = 0u;   /* SocAdjustHandle 결과: 1 = SOC 보정 대기 중, 전원 유지 요청 (PWRRlyHoldHandle에서 참조) */
+
+#if SOC_TEST_MODE
+volatile float32 TestVoltAGV  = 3.25F;  /* 셀 평균전압 [V] */
+volatile float32 TestCellMinV = 3.22F;  /* 셀 최소전압 [V] */
+volatile float32 TestPackV    = 48.0F;   /* 팩 전압(SysPackParallelVoltageF) [V] : CV 말기 조건 시험용 */
+volatile float32 TestSocSet   = 50.0F;   /* 설정할 SOC [%] */
+volatile Uint16  TestSocApply = 0u;      /* 1 입력 시 TestSocSet 적용 후 자동으로 0 */
+volatile Uint16  TestRestFlag = 0u;      /* 휴지완료 플래그 0/1 (NVRAM에 주기 저장) */
+volatile float32 TestcutCt    = 0.0F;    /* 전류 [A], 부호 있음 (충전 +, 방전 -) */
+volatile float32 TestcutCtabs = 0.0F;    /* 전류 절대값 [A] */
+
+/* 시험용 입력 주입 : SysRegs 값을 시험 변수로 덮어쓰고, TestSocApply 요청 시 SOC 기준점을 재설정 */
+static void SocTestInject(void)
+{
+    SysRegs.SysCellAgvVoltageF      = TestVoltAGV;
+    SysRegs.SysCellMinVoltageF      = TestCellMinV;
+    SysRegs.SysPackParallelVoltageF = TestPackV;
+    SysRegs.SysPackCurrentF         = TestcutCt;
+    SysRegs.SysPackCurrentAsbF      = TestcutCtabs;
+
+    if(TestSocApply == 1u)
+    {
+        float32 socSetF = TestSocSet;
+        if(socSetF < 0.0F)   { socSetF = 0.0F; }
+        if(socSetF > 100.0F) { socSetF = 100.0F; }
+        DINT;
+        EV240AhSocRegs.SysSocInitF     = socSetF;
+        EV240AhSocRegs.SysPackAhNewF   = 0.0F;
+        EV240AhSocRegs.SysPackAhF      = 0.0F;
+        EV240AhSocRegs.SysPackAhOldF   = 0.0F;
+        EV240AhSocRegs.SysPackSOCBufF1 = 0.0F;
+        EV240AhSocRegs.SysPackSOCBufF2 = 0.0F;
+        EV240AhSocRegs.SysPackSOCF     = socSetF;
+        EINT;
+        TestSocApply = 0u;
+    }
+}
+#endif
 
 
 
@@ -400,41 +442,87 @@ void main(void)
                               - if cell V in flat plateau : keep NVR (OCV inaccurate, avoid edge jump)
                               - else (cell V at sharp ends) : reseed from OCV table 
                         */
-                        EV240AhSocRegs.state = SOC_STATE_ZONE;
-                        NVRAM_AZoneReadHandler(&NVRZoneARDRegs);
-                        EV240AhSocRegs.SysSocInitF = (float32)(NVRZoneARDRegs.LastSOC/10.0f);   // TODO : [완료] 260610_Note1, 1.0 부팅 시 NVR LastSOC를 SOC 초기값으로 사용
-                        /* NVR sanity : clamp wrap or corruption to safe 0~100% range */
-                        if(EV240AhSocRegs.SysSocInitF <   0.0F) { EV240AhSocRegs.SysSocInitF =   0.0F; }
-                        if(EV240AhSocRegs.SysSocInitF > 100.0F) { EV240AhSocRegs.SysSocInitF = 100.0F; }
-                        if((EV240AhSocRegs.SysSocInitF >= NVR_SOC_VALID_LO)
-                        && (EV240AhSocRegs.SysSocInitF <  NVR_SOC_VALID_HI))
+                        /* [251215] 아래 기존 SOC 초기화(22~92% 범위 + 평탄 유지 + OCV 재설정)는 새 규칙으로 대체되어 주석 처리 */
+                        //                        EV240AhSocRegs.state = SOC_STATE_ZONE;
+                        //                        NVRAM_AZoneReadHandler(&NVRZoneARDRegs);
+                        //                        EV240AhSocRegs.SysSocInitF = (float32)(NVRZoneARDRegs.LastSOC/10.0f);   // TODO : [완료] 260610_Note1, 1.0 부팅 시 NVR LastSOC를 SOC 초기값으로 사용
+                        //                        /* NVR sanity : clamp wrap or corruption to safe 0~100% range */
+                        //                        if(EV240AhSocRegs.SysSocInitF <   0.0F) { EV240AhSocRegs.SysSocInitF =   0.0F; }
+                        //                        if(EV240AhSocRegs.SysSocInitF > 100.0F) { EV240AhSocRegs.SysSocInitF = 100.0F; }
+                        //                        if((EV240AhSocRegs.SysSocInitF >= NVR_SOC_VALID_LO)
+                        //                        && (EV240AhSocRegs.SysSocInitF <  NVR_SOC_VALID_HI))
+                        //                        {
+                        //                            /* NVR within trusted range : trust NVR */
+                        //                            SysRegs.SysSocInitRule = SOC_ZONE_NVR;
+                        //                            SysRegs.SysStateReg.bit.SysSocZone = 1;
+                        //                        }
+                        //                        else
+                        //                        {
+                        //                            /* NVR out of trusted range : check cell V zone before falling back to OCV */
+                        //                            if((SysRegs.SysCellAgvVoltageF >= V_FlatStartF)
+                        //                            && (SysRegs.SysCellAgvVoltageF <= V_FlatEndF))
+                        //                            {
+                        //                                /* cell V in flat plateau : OCV is inaccurate here, keep NVR as seed
+                        //                                   to avoid sudden SOC jumps near edges (user confusion guard) */
+                        //                                SysRegs.SysSocInitRule = SOC_ZONE_NVR;
+                        //                                SysRegs.SysStateReg.bit.SysSocZone = 1;
+                        //                            }
+                        //                            else
+                        //                            {
+                        //                                /* cell V at sharp ends : reseed from OCV table */
+                        //                                EV240AhSocRegs.CellAgvVoltageF = SysRegs.SysCellAgvVoltageF;
+                        //                                CalEVE240AhSocInit(&EV240AhSocRegs);
+                        //                                SysRegs.SysSocInitRule = SOC_ZONE_cellVolt;
+                        //                                SysRegs.SysStateReg.bit.SysSocZone = 0;
+                        //                            }
+                        //                        }
+                        //                        EV240AhSocRegs.state = SOC_STATE_SOSINIT;
+                        //                        SysRegs.SysStateReg.bit.SysSocMode = EV240AhSocRegs.SoCStateRegs.bit.CalMeth;
+
+#if SOC_TEST_MODE
+                        SocTestInject();   /* 부팅 판정에 시험 전압 적용 */
+#endif
+                        /* [251215] SOC 초기화 새 규칙
+                         *  - NVR 값 비정상(-10.0~110.0% 밖)            : OCV 재설정
+                         *  - 휴지 완료 플래그(NVRZoneARDRegs.rsvd0)=1
+                         *      셀 평균전압 비평탄(<=3.295V, >=3.340V)  : OCV 재설정
+                         *      평탄                                      : NVR SOC
+                         *  - 휴지 완료 플래그=0                          : NVR SOC */
                         {
-                            /* NVR within trusted range : trust NVR */
-                            SysRegs.SysSocInitRule = SOC_ZONE_NVR;
-                            SysRegs.SysStateReg.bit.SysSocZone = 1;
-                        }
-                        else
-                        {
-                            /* NVR out of trusted range : check cell V zone before falling back to OCV */
-                            if((SysRegs.SysCellAgvVoltageF >= V_FlatStartF)
-                            && (SysRegs.SysCellAgvVoltageF <= V_FlatEndF))
+                            Uint16 useOcvU16 = 0u;
+
+                            EV240AhSocRegs.state = SOC_STATE_ZONE;
+                            NVRAM_AZoneReadHandler(&NVRZoneARDRegs);
+                            EV240AhSocRegs.SysSocInitF = (float32)(NVRZoneARDRegs.LastSOC/10.0f);
+                            if(EV240AhSocRegs.SysSocInitF <   0.0F) { EV240AhSocRegs.SysSocInitF =   0.0F; }
+                            if(EV240AhSocRegs.SysSocInitF > 100.0F) { EV240AhSocRegs.SysSocInitF = 100.0F; }
+
+                            if((NVRZoneARDRegs.LastSOC < -100) || (NVRZoneARDRegs.LastSOC > 1100))
                             {
-                                /* cell V in flat plateau : OCV is inaccurate here, keep NVR as seed
-                                   to avoid sudden SOC jumps near edges (user confusion guard) */
-                                SysRegs.SysSocInitRule = SOC_ZONE_NVR;
-                                SysRegs.SysStateReg.bit.SysSocZone = 1;
+                                useOcvU16 = 1u;                       /* NVR 데이터 비정상 */
                             }
-                            else
+                            else if((NVRZoneARDRegs.rsvd0 == 1u)
+                                 && ((SysRegs.SysCellAgvVoltageF <= V_FlatStartF)
+                                  || (SysRegs.SysCellAgvVoltageF >= V_FlatEndF)))
                             {
-                                /* cell V at sharp ends : reseed from OCV table */
+                                useOcvU16 = 1u;                       /* 휴지 완료 + 비평탄 */
+                            }
+
+                            if(useOcvU16 == 1u)
+                            {
                                 EV240AhSocRegs.CellAgvVoltageF = SysRegs.SysCellAgvVoltageF;
                                 CalEVE240AhSocInit(&EV240AhSocRegs);
                                 SysRegs.SysSocInitRule = SOC_ZONE_cellVolt;
                                 SysRegs.SysStateReg.bit.SysSocZone = 0;
                             }
+                            else
+                            {
+                                SysRegs.SysSocInitRule = SOC_ZONE_NVR;
+                                SysRegs.SysStateReg.bit.SysSocZone = 1;
+                            }
+                            EV240AhSocRegs.state = SOC_STATE_SOSINIT;
+                            SysRegs.SysStateReg.bit.SysSocMode = EV240AhSocRegs.SoCStateRegs.bit.CalMeth;
                         }
-                        EV240AhSocRegs.state = SOC_STATE_SOSINIT;
-                        SysRegs.SysStateReg.bit.SysSocMode = EV240AhSocRegs.SoCStateRegs.bit.CalMeth;
                      }
                      NVRAllRegs.SEQ=NVRAM_AZoneSave;
                      SysRegs.SysMachine=READY;
@@ -471,6 +559,10 @@ void main(void)
                      SysRegs.SysStateReg.bit.VCUComStatus       =  SysRegs.SysStateReg.bit.VCUComStatus;
                      SysRegs.SysStateReg.bit.CHAComStatus       =  SysRegs.SysStateReg.bit.CHAComStatus;
                      // TODO: [튜닝] PWRRlyHoldHandle 루틴
+#if SOC_TEST_MODE
+                     SocTestInject();   /* SocAdjustHandle이 항상 시험값을 읽도록 호출 직전에 주입 */
+#endif
+                     SocHoldReqU16 = SocAdjustHandle(&SysRegs, &EV240AhSocRegs);   /* SOC 보정 */
                      PWRRlyHoldHandle(&SysRegs);
                      PrtectRelayRegs.State.bit.WakeUpEN         = SysRegs.SysStateReg.bit.WakeUpOut;
                      SysRegs.SysDigitalOutPutReg.bit.PWRHOLD    = SysRegs.SysStateReg.bit.PwrHoldState;
@@ -960,6 +1052,9 @@ void main(void)
                        * 저장할 때마다 최대 0.09% 손실 발생 → 0.5 더해 반올림으로 수정. */
                       //NVRZoneAWRRegs.LastSOC     = (int16)(SysRegs.SysSOCF*10);           /* 변경 전 : truncation */
                       NVRZoneAWRRegs.LastSOC     = (int16)(SysRegs.SysSOCF * 10.0F + 0.5F); /* 변경 후 : rounding  */
+#if SOC_TEST_MODE
+                      NVRZoneAWRRegs.rsvd0       = (Uint16)TestRestFlag;   /* 시험용 휴지완료 플래그를 NVRAM에 저장 */
+#endif
                       NVRAM_AZoneSaveHandler(&NVRZoneAWRRegs);
                       NVRAllRegs.SEQ=NVRAM_BZoneSave;
                       EV240AhSocRegs.state =SOC_STATE_SOSINIT;
@@ -1080,11 +1175,16 @@ interrupt void cpu_timer0_isr(void)
    //TODO: [완료] SoC 계산 루틴
    if(SysRegs.SysStateReg.bit.INITOK==1)
    {
+#if SOC_TEST_MODE
+       SocTestInject();
+#endif
+
        EV240AhSocRegs.CellAgvVoltageF         = SysRegs.SysCellAgvVoltageF;
        EV240AhSocRegs.SysSoCCTF               = SysRegs.SysPackCurrentF;
        EV240AhSocRegs.SysSoCCTAbsF            = SysRegs.SysPackCurrentAsbF;
        EV240AhSocRegs.SoCStateRegs.bit.INITOK = SysRegs.SysStateReg.bit.INITOK;
        EV240AhSocRegs.state =  SOC_STATE_RUN;
+
        CalEVE240AhSocHandle(&EV240AhSocRegs);
        /*------------------------------------------------------------
         * 비고 : 아래 zone 재시드 분기는 폐지 (참고용 주석 보존).

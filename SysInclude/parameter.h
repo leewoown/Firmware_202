@@ -298,7 +298,7 @@ Parameter
 #define     CellTempSampleTime   250
 
 #define     Product_Type                       1   // 24.09.21
-#define     Product_Version                    4     // 24.09.21 (SW Ver 1.003, CAN BPA_SW_Ver = Product_Type*1000+Product_Version, factor 0.001)
+#define     Product_Version                    5     // 24.09.21 (SW Ver 1.003, CAN BPA_SW_Ver = Product_Type*1000+Product_Version, factor 0.001)
 #define     Product_SysCellVauleS              15
 #define     Product_SysCellVauleP              2
 #define     Product_Voltage                    480 // 3.2*15

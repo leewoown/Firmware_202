@@ -23,6 +23,7 @@ extern void SysCalSocZoneHandle(SystemReg *s);
 extern int float32ToInt(float32 Vaule, Uint32 Num);
 extern void TempTemps(SystemReg *s);
 extern void PWRRlyHoldHandle(SystemReg *p);
+extern Uint16 SocHoldReqU16;
 extern void PWRHoldHandle(SystemReg *P);
 //extern SystemReg       SysRegs;
 
@@ -1968,49 +1969,51 @@ void PWRHoldHandle(SystemReg *P)
 }
 void PWRRlyHoldHandle(SystemReg *p)
 {
-    static Uint16 chgEndLatchU16 = 0u;   /* 충전 종료 래치 : 충전기 분기 이탈(분리/통신 단절) 시 해제 */
-    Uint16 holdU16;                      /* PwrHoldState 최종값 (로컬 계산 후 1회만 대입) */
+    static Uint16 chgEndLatchU16 = 0u; /* 충전 종료 래치 : 충전기 분기 이탈(분리/통신 단절) 시 해제 */
+    Uint16 holdU16;                    /* PwrHoldState 최종값 (로컬 계산 후 1회만 대입) */
+    Uint16 socHoldU16;                 /* SOC 보정 대기 중 전원 유지 요청 */
 
-    if(p == (void *)0)
+    if (p == (void *)0)
     {
         return;
     }
+    socHoldU16 = SocHoldReqU16; /* main.c에서 먼저 실행한 SOC 보정 결과 (주기 내 값 고정) */
     /*--------------------------------------------------------------
      * 1. Charger 우선 제어
      * 조건 : Charger EN = 1 && CHA 통신 정상
      *--------------------------------------------------------------*/
-    if((p->SysStateReg.bit.ChargerWakeUpIn == 1u)&&(p->SysStateReg.bit.CHAComStatus == 1u))
+    if ((p->SysStateReg.bit.ChargerWakeUpIn == 1u) && (p->SysStateReg.bit.CHAComStatus == 1u))
     {
         /* 충전기 연결 중에는 충전 경로 확보를 위해 릴레이 ON 유지 */
-        p->SysStateReg.bit.WakeUpOut    = 1u;
-        holdU16 = 1u;   /* 로컬에서 계산 : ISR이 중간값을 읽지 못하도록 공유변수에 먼저 쓰지 않음 */
-        //TODO : [검증] SOC 100% + 전류 9.6A(또는 충전기 2A) 종단으로 충전 마무리 확인
+        p->SysStateReg.bit.WakeUpOut = 1u;
+        holdU16 = 1u; /* 로컬에서 계산 : ISR이 중간값을 읽지 못하도록 공유변수에 먼저 쓰지 않음 */
+        // TODO : [검증] SOC 100% + 전류 9.6A(또는 충전기 2A) 종단으로 충전 마무리 확인
         /* 충전 종료 강제 조건 : SOC && 충전전류 임계 (매크로로 튜닝) */
         /* 충전 종료 조건 성립 시 래치 (충전기 분기를 벗어날 때까지 유지 → 100% 경계 흔들림에도 Hold 재진입 방지) */
-        if((p->SysSOCF >= CHARGE_END_SOC) && (p->SysPackCurrentAsbF <= CHARGE_END_CURRENT))
+        if ((p->SysSOCF >= CHARGE_END_SOC) && (p->SysPackCurrentAsbF <= CHARGE_END_CURRENT))
         {
             chgEndLatchU16 = 1u;
         }
 
-        if(chgEndLatchU16 == 1u)
+        if (chgEndLatchU16 == 1u)
         {
             p->SysStateReg.bit.BSACHAEnable = 0u;
             /* 셀 편차 정상(<=0.05V) 또는 Hold 대기시간 초과 시 Hold 해제 */
-            if((p->SysCellDivVoltageF <= 0.05F) || (p->PwrHoldCount > 14400u))
+            if ((p->SysCellDivVoltageF <= 0.05F) || (p->PwrHoldCount > 14400u))
             {
                 holdU16 = 0u;
             }
         }
-        else if((p->SysPackParallelVoltageF <= (p->TargetPackVoltF - 1.5F)) && (p->SysSOCF < 98.0F))
+        else if ((p->SysPackParallelVoltageF <= (p->TargetPackVoltF - 1.5F)) && (p->SysSOCF < 98.0F))
         {
             /* 정상 충전 중 : 충전 활성 */
             p->SysStateReg.bit.BSACHAEnable = 1u;
         }
 
-        p->SysStateReg.bit.PwrHoldState = holdU16;   /* PwrHoldState 단일 대입 (레이스 방지) */
+        p->SysStateReg.bit.PwrHoldState = holdU16; /* PwrHoldState 단일 대입 (레이스 방지) */
         return;
     }
-    chgEndLatchU16 = 0u;   /* 충전기 분기 이탈 : 충전 종료 래치 해제 */
+    chgEndLatchU16 = 0u; /* 충전기 분기 이탈 : 충전 종료 래치 해제 */
     /*--------------------------------------------------------------
      * 2. VCU 통신 정상
      * 조건 :
@@ -2021,19 +2024,19 @@ void PWRRlyHoldHandle(SystemReg *p)
      * 즉, Charger 우선 제어 조건이 아니므로
      * VCU 기준으로 PWRRly / PWRHoldRly를 판단
      *--------------------------------------------------------------*/
-    if(p->SysStateReg.bit.VCUComStatus == 1u)
+    if (p->SysStateReg.bit.VCUComStatus == 1u)
     {
-        if(p->SysStateReg.bit.killSW == 1u)
+        if (p->SysStateReg.bit.killSW == 1u)
         {
-            p->SysStateReg.bit.WakeUpOut    = 1u;
+            p->SysStateReg.bit.WakeUpOut = 1u;
             p->SysStateReg.bit.PwrHoldState = 1u;
         }
         else
         {
             /* 차량 IGS ON 요청 : RlyOFF = 0 */
-            if(p->SysStateReg.bit.VCUWakeUpIn == 0u)
+            if (p->SysStateReg.bit.VCUWakeUpIn == 0u)
             {
-                p->SysStateReg.bit.WakeUpOut    = 1u;
+                p->SysStateReg.bit.WakeUpOut = 1u;
                 p->SysStateReg.bit.PwrHoldState = 1u;
             }
             /* 차량 IGS OFF 요청 : RlyOFF = 1 */
@@ -2041,13 +2044,18 @@ void PWRRlyHoldHandle(SystemReg *p)
             {
                 p->SysStateReg.bit.WakeUpOut = 0u;
 
-                if(p->SysCellDivVoltageF <= 0.05F)
+                if (socHoldU16 == 1u)
                 {
+                    p->SysStateReg.bit.PwrHoldState = 1u;
+                }
+                else if ((p->SysCellDivVoltageF <= 0.05F) || (p->SysCellMinVoltageF < 2.8F))
+                {
+                    /* 편차 정상, 또는 최소 셀 2.8V 미만(밸런싱 불가) → 전원 유지 불필요 */
                     p->SysStateReg.bit.PwrHoldState = 0u;
                 }
                 else
                 {
-                    if(p->PwrHoldCount > 14400u)
+                    if (p->PwrHoldCount > 14400u)
                     {
                         p->SysStateReg.bit.PwrHoldState = 0u;
                     }
@@ -2064,22 +2072,27 @@ void PWRRlyHoldHandle(SystemReg *p)
      *--------------------------------------------------------------*/
     else
     {
-        if(p->SysStateReg.bit.killSW == 1u)
+        if (p->SysStateReg.bit.killSW == 1u)
         {
-            p->SysStateReg.bit.WakeUpOut    = 1u;
+            p->SysStateReg.bit.WakeUpOut = 1u;
             p->SysStateReg.bit.PwrHoldState = 1u;
         }
         else
         {
             p->SysStateReg.bit.WakeUpOut = 0u;
 
-            if(p->SysCellDivVoltageF <= 0.05F)
+            if (socHoldU16 == 1u)
             {
+                p->SysStateReg.bit.PwrHoldState = 1u;
+            }
+            else if ((p->SysCellDivVoltageF <= 0.05F) || (p->SysCellMinVoltageF < 2.8F))
+            {
+                /* 편차 정상, 또는 최소 셀 2.8V 미만(밸런싱 불가) → 전원 유지 불필요 */
                 p->SysStateReg.bit.PwrHoldState = 0u;
             }
             else
             {
-                if(p->PwrHoldCount > 14400u)
+                if (p->PwrHoldCount > 14400u)
                 {
                     p->SysStateReg.bit.PwrHoldState = 0u;
                 }
@@ -2091,4 +2104,3 @@ void PWRRlyHoldHandle(SystemReg *p)
         }
     }
 }
-
